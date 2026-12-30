@@ -1,0 +1,14 @@
+name: shop
+version: "1.0.0"
+profile: shop
+flags:
+  send_anonymous_usage_stats: false
+model-paths: [models]
+test-paths: [tests]
+macro-paths: [macros]
+models:
+  shop:
+    staging: {+schema: staging, +materialized: incremental}
+    intermediate: {+schema: intermediate, +materialized: table}
+    marts: {+schema: marts, +materialized: table}
+    ops: {+schema: ops, +materialized: view}

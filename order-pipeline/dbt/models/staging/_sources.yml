@@ -1,0 +1,9 @@
+version: 2
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: cdc_events
+        description: Every change of the shop's tables, exactly as Debezium sent it.
+      - name: dead_letters
+        description: Messages that could not be read.

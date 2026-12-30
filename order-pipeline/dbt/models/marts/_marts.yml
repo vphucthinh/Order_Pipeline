@@ -1,0 +1,59 @@
+version: 2
+models:
+  - name: fct_orders
+    description: Orders, latest state. Grain - one row per order.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: order_date
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_date'), field: date_day}}
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments: {values: ['created', 'approved', 'shipped', 'delivered', 'canceled', 'unavailable']}
+  - name: fct_order_items
+    description: Order lines. Grain - one row per order and item number. Money in BRL.
+    columns:
+      - name: order_id
+        data_tests: [not_null]
+      - name: product_id
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_product'), field: product_id}}
+      - name: seller_id
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_seller'), field: seller_id}}
+  - name: dim_order_history
+    description: Every status an order went through. Grain - one row per order and version.
+    columns:
+      - name: order_id
+        data_tests: [not_null]
+      - name: valid_from
+        data_tests: [not_null]
+  - name: dim_customer
+    description: Real people. Grain - one row per person.
+    columns:
+      - name: person_id
+        data_tests: [unique, not_null]
+  - name: dim_product
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+  - name: dim_seller
+    columns:
+      - name: seller_id
+        data_tests: [unique, not_null]
+  - name: dim_date
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+  - name: agg_daily_sales
+    description: Orders, GMV, average order value and late deliveries. Grain - one row per day.
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+  - name: quarantine_orders
+    description: Orders with impossible values, with the reason.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]

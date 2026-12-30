@@ -1,0 +1,11 @@
+.env
+.venv/
+data/*
+!data/.gitkeep
+__pycache__/
+.pytest_cache/
+dbt/target/
+dbt/logs/
+dbt/.user.yml
+logs/
+.streamlit/secrets.toml

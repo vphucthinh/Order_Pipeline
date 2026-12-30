@@ -1,0 +1,28 @@
+name: tests
+on:
+  push: {branches: [main]}
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_USER: warehouse, POSTGRES_PASSWORD: test, POSTGRES_DB: test_warehouse}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U warehouse -d test_warehouse" --health-interval 5s --health-retries 20
+    env:
+      SOURCE_DSN: postgresql://warehouse:test@localhost:5432/test_source
+      WAREHOUSE_DSN: postgresql://warehouse:test@localhost:5432/test_warehouse
+      WAREHOUSE_HOST: localhost
+      WAREHOUSE_PORT: "5432"
+      WAREHOUSE_DB: test_warehouse
+      WAREHOUSE_PASSWORD: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: psql "$WAREHOUSE_DSN" -c "CREATE DATABASE test_source"
+      - run: pytest -q

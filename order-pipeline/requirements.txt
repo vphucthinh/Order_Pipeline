@@ -1,0 +1,6 @@
+psycopg[binary]==3.3.11
+confluent-kafka==2.16.2
+requests>=2.32
+dbt-core==1.12.8
+dbt-postgres==1.11.0
+pytest>=8

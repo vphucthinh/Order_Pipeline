@@ -1,0 +1,120 @@
+name: order-pipeline
+
+services:
+  # The shop's own database (the source, OLTP)
+  source-db:
+    image: postgres:17
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=2GB"]
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${SOURCE_PASSWORD}
+      POSTGRES_DB: shop
+      DEBEZIUM_PASSWORD: ${DEBEZIUM_PASSWORD}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - source-data:/var/lib/postgresql/data
+      - ./source/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - ./source/schema.sql:/docker-entrypoint-initdb.d/schema.sql.txt:ro
+    healthcheck: &pg-health
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The data warehouse (OLAP)
+  warehouse:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: ${WAREHOUSE_PASSWORD}
+      POSTGRES_DB: warehouse
+    ports: ["127.0.0.1:5434:5432"]
+    volumes:
+      - warehouse-data:/var/lib/postgresql/data
+      - ./warehouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck: *pg-health
+
+  # One Kafka broker in KRaft mode (no ZooKeeper)
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INSIDE://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:29092,OUTSIDE://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INSIDE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INSIDE:PLAINTEXT,OUTSIDE:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    ports: ["127.0.0.1:9092:9092"]
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  # Kafka Connect with Debezium inside: reads the source's log, writes to Kafka
+  connect:
+    image: quay.io/debezium/connect:3.8
+    depends_on:
+      kafka: {condition: service_healthy}
+      source-db: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports: ["127.0.0.1:8083:8083"]
+
+  # Our own consumer: Kafka -> raw tables in the warehouse
+  loader:
+    build: ./loader
+    depends_on:
+      kafka: {condition: service_healthy}
+      warehouse: {condition: service_healthy}
+    environment:
+      KAFKA_BOOTSTRAP: kafka:29092
+      WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD}@warehouse:5432/warehouse
+    restart: unless-stopped
+
+  # Started in step 6:  docker compose --profile airflow up -d --build
+  airflow:
+    profiles: [airflow]
+    build: ./airflow
+    depends_on:
+      warehouse: {condition: service_healthy}
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"      # no login: only reachable from this machine
+      WAREHOUSE_HOST: warehouse
+      WAREHOUSE_PORT: "5432"
+      WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD}
+      WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD}@warehouse:5432/warehouse
+      SOURCE_DSN: postgresql://shop:${SOURCE_PASSWORD}@source-db:5432/shop
+      CLOUD_DSN: ${CLOUD_DSN:-}
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      DBT_TARGET_PATH: /tmp/dbt-target
+      DBT_LOG_PATH: /tmp/dbt-logs
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/pipeline/dbt
+      - ./source:/opt/pipeline/source:ro
+      - ./scripts:/opt/pipeline/scripts:ro
+      - airflow-data:/opt/airflow/state
+
+volumes:
+  source-data:
+  warehouse-data:
+  kafka-data:
+  airflow-data:
